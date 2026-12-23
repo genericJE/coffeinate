@@ -33,6 +33,7 @@ coffeinate [options] [command ...]
 | `-s` | Prevent sleep (AC power only) |
 | `-u` | Declare user active |
 | `-L` | Keep running with the lid closed (implies `-i`, needs `sudo`) |
+| `-A` | Show [asciiquarium](https://robobunny.com/projects/asciiquarium/html/) instead of the coffee mug |
 | `-t <mins>` | Timeout in minutes |
 | `-T <HH:MM>` | Shut down at given time |
 | `-w <pid>` | Wait for a process to exit |
@@ -40,6 +41,17 @@ coffeinate [options] [command ...]
 | `-h` | Show help |
 
 Press Ctrl-C to stop.
+
+## Aquarium
+
+Prefer fish to coffee? `-A` swaps the mug for a full screen [asciiquarium](https://robobunny.com/projects/asciiquarium/html/), which has to be installed separately:
+
+```
+brew install asciiquarium
+coffeinate -A -t 45
+```
+
+The aquarium's own keys still work, and `q` stops coffeinate just like Ctrl-C does. When the timeout or the wrapped command finishes, the aquarium closes with it. A wrapped command's output would draw over the fish, so send it to a file if it is chatty.
 
 ## Closing the lid
 

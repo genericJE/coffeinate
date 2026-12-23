@@ -21,6 +21,8 @@ HAS_ASSERTION=false
 LID=false
 LID_APPLIED=false
 SUDO_PID=""
+AQUARIUM=false
+AQ_PID=""
 
 # ── Lid mode ────────────────────────────────────────────────────────────────
 # Closing the lid raises a clamshell event that overrides every userspace power
@@ -91,10 +93,21 @@ cleanup() {
         tput cnorm 2>/dev/null || true  # restore cursor
         printf '\033[?25h'              # belt-and-suspenders cursor restore
     fi
+    # Aquarium first: it owns the screen, and has to hand the terminal back
+    # before anything below prints. INT is its clean way out.
+    local user_quit=false
+    if [[ -n "$AQ_PID" ]]; then
+        if kill -INT "$AQ_PID" 2>/dev/null; then
+            wait "$AQ_PID" 2>/dev/null || true
+        elif [[ -z "$RECEIVED_SIGNAL" ]] && kill -0 "$BG_PID" 2>/dev/null; then
+            user_quit=true  # left with q while caffeinate was still going
+        fi
+    fi
     if [[ -n "$BG_PID" ]]; then
         kill "$BG_PID" 2>/dev/null || true
         wait "$BG_PID" 2>/dev/null || exit_status=$?
     fi
+    [[ $user_quit == true ]] && exit_status=0
     if [[ -n "$SUDO_PID" ]]; then
         kill "$SUDO_PID" 2>/dev/null || true
         wait "$SUDO_PID" 2>/dev/null || true
@@ -129,15 +142,17 @@ Options:
     -s          Prevent sleep (AC power only)
     -u          Declare user active
     -L          Keep running with the lid closed (implies -i, needs sudo)
+    -A          Show asciiquarium instead of the coffee mug
     -t <mins>   Timeout in minutes
     -T <HH:MM>  Shut down at given time
     -w <pid>    Wait for process to exit
     -q          Silent mode (no animation, no output)
     -h          Show this help
 
-All flags except -L are passed through to /usr/bin/caffeinate.
+All flags except -L and -A are passed through to /usr/bin/caffeinate.
 -L disables lid sleep via pmset and restores it when coffeinate exits.
-Press Ctrl-C to stop.
+-A needs asciiquarium on your PATH (brew install asciiquarium).
+Press Ctrl-C to stop (or q in the aquarium).
 USAGE
     exit 0
 }
@@ -169,6 +184,7 @@ while (( $# )); do
             [[ $2 =~ ^[0-9]+$ ]] || { echo "Error: $1 requires a numeric value" >&2; exit 1; }
             CAFF_ARGS+=("$1" "$2"); shift 2 ;;
         -q) SILENT=true; shift ;;
+        -A|--asciiquarium) AQUARIUM=true; shift ;;
         -L)
             # The display is off with the lid shut, so -d is meaningless here;
             # what the user wants is for the system itself to stay up.
@@ -183,6 +199,19 @@ done
 
 # Default to preventing display sleep unless the user picked another assertion
 [[ $HAS_ASSERTION == false ]] && CAFF_ARGS+=("-d")
+
+# Fail before anything is started or sudo is asked for. -q wins over -A.
+if [[ $AQUARIUM == true && $SILENT == false ]]; then
+    if ! command -v asciiquarium >/dev/null 2>&1; then
+        echo "Error: -A needs asciiquarium, which is not installed." >&2
+        echo "       brew install asciiquarium" >&2
+        exit 1
+    fi
+    if [[ ! -t 0 || ! -t 1 ]]; then
+        echo "Error: -A needs a terminal." >&2
+        exit 1
+    fi
+fi
 
 # Do this before the cursor is hidden so any sudo prompt lands on a clean screen
 [[ $LID == true ]] && enable_lid_mode
@@ -273,6 +302,19 @@ BG_PID=$!
 
 if [[ $SILENT == true ]]; then
     wait "$BG_PID" 2>/dev/null || true
+elif [[ $AQUARIUM == true ]]; then
+    # Bash starts background jobs with INT and QUIT ignored and stdin on
+    # /dev/null. asciiquarium keeps whatever it inherits as ignored, so Ctrl-C
+    # would do nothing: put the defaults back first and give it the terminal.
+    perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec @ARGV or die "exec: $!\n"' \
+        asciiquarium <&0 &
+    AQ_PID=$!
+
+    # Run until either side is done: caffeinate (command finished or timeout)
+    # or the aquarium (user pressed q). cleanup stops whichever is left.
+    while kill -0 "$BG_PID" 2>/dev/null && kill -0 "$AQ_PID" 2>/dev/null; do
+        sleep 0.3
+    done
 else
     # Hide cursor
     tput civis 2>/dev/null || true
