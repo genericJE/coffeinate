@@ -21,8 +21,8 @@ HAS_ASSERTION=false
 LID=false
 LID_APPLIED=false
 SUDO_PID=""
-AQUARIUM=false
-AQ_PID=""
+SCENE=""  # full screen program to show instead of the mug
+SCENE_PID=""
 
 # ── Lid mode ────────────────────────────────────────────────────────────────
 # Closing the lid raises a clamshell event that overrides every userspace power
@@ -93,12 +93,12 @@ cleanup() {
         tput cnorm 2>/dev/null || true  # restore cursor
         printf '\033[?25h'              # belt-and-suspenders cursor restore
     fi
-    # Aquarium first: it owns the screen, and has to hand the terminal back
+    # Scene first: it owns the screen, and has to hand the terminal back
     # before anything below prints. INT is its clean way out.
     local user_quit=false
-    if [[ -n "$AQ_PID" ]]; then
-        if kill -INT "$AQ_PID" 2>/dev/null; then
-            wait "$AQ_PID" 2>/dev/null || true
+    if [[ -n "$SCENE_PID" ]]; then
+        if kill -INT "$SCENE_PID" 2>/dev/null; then
+            wait "$SCENE_PID" 2>/dev/null || true
         elif [[ -z "$RECEIVED_SIGNAL" ]] && kill -0 "$BG_PID" 2>/dev/null; then
             user_quit=true  # left with q while caffeinate was still going
         fi
@@ -143,16 +143,18 @@ Options:
     -u          Declare user active
     -L          Keep running with the lid closed (implies -i, needs sudo)
     -A          Show asciiquarium instead of the coffee mug
+    -S          Show asciispace instead of the coffee mug
     -t <mins>   Timeout in minutes
     -T <HH:MM>  Shut down at given time
     -w <pid>    Wait for process to exit
     -q          Silent mode (no animation, no output)
     -h          Show this help
 
-All flags except -L and -A are passed through to /usr/bin/caffeinate.
+All flags except -L, -A and -S are passed through to /usr/bin/caffeinate.
 -L disables lid sleep via pmset and restores it when coffeinate exits.
 -A needs asciiquarium on your PATH (brew install asciiquarium).
-Press Ctrl-C to stop (or q in the aquarium).
+-S needs asciispace on your PATH (brew install genericJE/tools/asciispace).
+Press Ctrl-C to stop (or q in the aquarium or in space).
 USAGE
     exit 0
 }
@@ -184,7 +186,8 @@ while (( $# )); do
             [[ $2 =~ ^[0-9]+$ ]] || { echo "Error: $1 requires a numeric value" >&2; exit 1; }
             CAFF_ARGS+=("$1" "$2"); shift 2 ;;
         -q) SILENT=true; shift ;;
-        -A|--asciiquarium) AQUARIUM=true; shift ;;
+        -A|--asciiquarium) SCENE=asciiquarium; shift ;;
+        -S|--asciispace) SCENE=asciispace; shift ;;
         -L)
             # The display is off with the lid shut, so -d is meaningless here;
             # what the user wants is for the system itself to stay up.
@@ -200,15 +203,18 @@ done
 # Default to preventing display sleep unless the user picked another assertion
 [[ $HAS_ASSERTION == false ]] && CAFF_ARGS+=("-d")
 
-# Fail before anything is started or sudo is asked for. -q wins over -A.
-if [[ $AQUARIUM == true && $SILENT == false ]]; then
-    if ! command -v asciiquarium >/dev/null 2>&1; then
-        echo "Error: -A needs asciiquarium, which is not installed." >&2
-        echo "       brew install asciiquarium" >&2
+# Fail before anything is started or sudo is asked for. -q wins over -A and -S.
+if [[ -n "$SCENE" && $SILENT == false ]]; then
+    if ! command -v "$SCENE" >/dev/null 2>&1; then
+        echo "Error: $SCENE is not installed." >&2
+        case "$SCENE" in
+            asciiquarium) echo "       brew install asciiquarium" >&2 ;;
+            asciispace)   echo "       brew install genericJE/tools/asciispace" >&2 ;;
+        esac
         exit 1
     fi
     if [[ ! -t 0 || ! -t 1 ]]; then
-        echo "Error: -A needs a terminal." >&2
+        echo "Error: $SCENE needs a terminal." >&2
         exit 1
     fi
 fi
@@ -302,17 +308,18 @@ BG_PID=$!
 
 if [[ $SILENT == true ]]; then
     wait "$BG_PID" 2>/dev/null || true
-elif [[ $AQUARIUM == true ]]; then
+elif [[ -n "$SCENE" ]]; then
     # Bash starts background jobs with INT and QUIT ignored and stdin on
     # /dev/null. asciiquarium keeps whatever it inherits as ignored, so Ctrl-C
-    # would do nothing: put the defaults back first and give it the terminal.
+    # would do nothing, and both scenes need the keyboard: put the defaults back
+    # first and hand over the terminal.
     perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec @ARGV or die "exec: $!\n"' \
-        asciiquarium <&0 &
-    AQ_PID=$!
+        "$SCENE" <&0 &
+    SCENE_PID=$!
 
     # Run until either side is done: caffeinate (command finished or timeout)
-    # or the aquarium (user pressed q). cleanup stops whichever is left.
-    while kill -0 "$BG_PID" 2>/dev/null && kill -0 "$AQ_PID" 2>/dev/null; do
+    # or the scene (user pressed q). cleanup stops whichever is left.
+    while kill -0 "$BG_PID" 2>/dev/null && kill -0 "$SCENE_PID" 2>/dev/null; do
         sleep 0.3
     done
 else
